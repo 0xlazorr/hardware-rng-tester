@@ -3,6 +3,8 @@
 import math
 from collections import Counter
 
+MIN_CHI_SQUARE_BYTES = 1280  # >= 5 expected counts per 256-bin byte bucket
+
 
 def _unpack_bits(data: bytes) -> list[int]:
     return [(b >> shift) & 1 for b in data for shift in range(7, -1, -1)]
@@ -12,7 +14,7 @@ def monobit_test(data: bytes, sigma_limit: float = 4.0) -> tuple[bool, float]:
     """Check whether the fraction of ones is within +/- sigma_limit standard deviations of 0.5."""
     n_bits = len(data) * 8
     if n_bits == 0:
-        return False, 0.0
+        return False, float("inf")
     ones = sum(b.bit_count() for b in data)
     frac = ones / n_bits
     std = 0.5 / math.sqrt(n_bits)
@@ -30,8 +32,8 @@ def chi_square_bytes(data: bytes) -> float:
 
 
 def chi_square_test(data: bytes, sigma_limit: float = 4.0) -> tuple[bool, float, float]:
-    """Evaluate byte chi-square test using Wilson-Hilferty normal z-score for df=255."""
-    if len(data) < 256:
+    """Evaluate byte chi-square test using Wilson-Hilferty normal z-score for df=255 (requires >= 1280 bytes)."""
+    if len(data) < MIN_CHI_SQUARE_BYTES:
         return False, 0.0, float("inf")
     chi2 = chi_square_bytes(data)
     df = 255.0
@@ -53,13 +55,13 @@ def runs_test(data: bytes, sigma_limit: float = 4.0) -> tuple[bool, float]:
         return False, float("inf")
 
     pi = sum(bits) / n
-    # Pre-test proportion bound
-    if abs(pi - 0.5) >= (sigma_limit / math.sqrt(n)):
+    # Pre-test proportion bound: |pi - 0.5| >= sigma_limit * SE(pi) = (sigma_limit * 0.5) / sqrt(n)
+    if abs(pi - 0.5) >= (sigma_limit * 0.5) / math.sqrt(n):
         return False, float("inf")
 
     v_obs = 1 + sum(1 for i in range(n - 1) if bits[i] != bits[i + 1])
     expected = 1.0 + 2.0 * n * pi * (1.0 - pi)
-    std = 2.0 * math.sqrt(2.0 * n) * pi * (1.0 - pi)
+    std = 2.0 * math.sqrt(n) * pi * (1.0 - pi)
     if std == 0.0:
         return False, float("inf")
     z = abs(v_obs - expected) / std
@@ -68,6 +70,8 @@ def runs_test(data: bytes, sigma_limit: float = 4.0) -> tuple[bool, float]:
 
 def autocorrelation_lags(data: bytes, max_lag: int = 16) -> dict[int, float]:
     """Compute bit autocorrelation coefficient in [-1, 1] for lags 1..max_lag."""
+    if isinstance(max_lag, bool) or not isinstance(max_lag, int) or max_lag < 1:
+        raise ValueError("max_lag must be an integer >= 1")
     bits = _unpack_bits(data)
     n = len(bits)
     results: dict[int, float] = {}
@@ -89,6 +93,8 @@ def autocorrelation_test(
     data: bytes, max_lag: int = 16, sigma_limit: float = 4.0
 ) -> tuple[bool, int, float]:
     """Test lags 1..max_lag; return (passed, worst_lag, worst_z_score)."""
+    if isinstance(max_lag, bool) or not isinstance(max_lag, int) or max_lag < 1:
+        raise ValueError("max_lag must be an integer >= 1")
     n_bits = len(data) * 8
     if n_bits <= max_lag:
         return False, 1, float("inf")
